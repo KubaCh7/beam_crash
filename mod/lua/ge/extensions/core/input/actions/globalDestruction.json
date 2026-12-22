@@ -1,0 +1,18 @@
+{
+  "globalDestruction_toggleWindow": {
+    "cat": "menuExtra",
+    "order": 900,
+    "ctx": "tlua",
+    "onDown": "if globalDestruction_main then globalDestruction_main.toggleWindow() end",
+    "title": "Destruction window",
+    "desc": "Opens or closes the Global Destruction window"
+  },
+  "globalDestruction_toggle": {
+    "cat": "menuExtra",
+    "order": 901,
+    "ctx": "tlua",
+    "onDown": "if globalDestruction_main then globalDestruction_main.toggle() end",
+    "title": "Toggle destruction",
+    "desc": "Enables or disables Global Destruction"
+  }
+}

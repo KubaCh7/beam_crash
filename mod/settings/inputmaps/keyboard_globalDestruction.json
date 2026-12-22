@@ -1,0 +1,5 @@
+{
+  "bindings": [
+    { "action": "globalDestruction_toggleWindow", "control": "ctrl shift j" }
+  ]
+}
