@@ -1,7 +1,9 @@
 -- uruchamia mod na atrapie silnika
 package.path = "tests/?.lua;" .. package.path
 local folder = "mod/lua/ge/extensions/globalDestruction/"
-local moduleNames = { "config", "engine", "scanner", "worldObjects", "bodies", "swapper", "ui", "main" }
+local moduleNames = { 
+  "config", "engine", "shapes", "scanner", "worldObjects", "bodies", "planner", "preparation", "swapper", "ui", "main"
+ }
 local mock
 
 local function loadMod()
@@ -12,7 +14,13 @@ local function loadMod()
     ["/levels/test/stop_sign.dae"] = { -0.4, -0.05, 0, 0.4, 0.05, 2.4 },
     ["/levels/test/guardrail_4m.dae"] = { -0.1, 0, -0.3, 0.1, 4, 0.8 },
     ["/levels/test/guardrail_long.dae"] = { 0, 0, 0, 0.1, 80, 0.8 },
-    ["/levels/test/pole_city1.dae"] = { -0.2, -0.2, 0, 0.2, 0.2, 6 }
+    ["/levels/test/pole_city1.dae"] = { -0.2, -0.2, 0, 0.2, 0.2, 6 },
+    ["/levels/test/eca_wooden_a.dae"] = { -1.2, -0.15, -1, 1.2, 0.15, 9 },
+    ["/levels/test/farm_thing.dae"] = { 0, -0.05, 0, 3.5, 0.05, 1.3 },
+    ["/levels/test/oil_can.dae"] = { -0.3, -0.3, 0, 0.3, 0.3, 0.9 },
+    ["/levels/test/bld_wall_part.dae"] = { 0, -0.1, 0, 4, 0.1, 2.4 },
+    ["/levels/test/hanging_thing.dae"] = { -0.5, -0.1, 4, 0.5, 0.1, 5 },
+    ["/levels/test/big_hall.dae"] = { -10, -10, 0, 10, 10, 8 }
   }
   for _, name in ipairs(moduleNames) do
     _G["globalDestruction_" .. name] = dofile(folder .. name .. ".lua")
@@ -68,16 +76,59 @@ end
 
 local tests = {}
 
-tests["classifies shapes"] = function()
+local function hasCollision(target)
+  local position = mock.collisionPositions[target]
+  return position == nil or position:distance(target.position) < 0.01
+end
+
+tests["classifies shapes by name"] = function()
   local classify = globalDestruction_scanner.classifyShape
+  local isExcluded = globalDestruction_scanner.isExcluded
   assert(classify("/a/traffic_signal_02.dae").name == "signal")
   assert(classify("/a/sign_stop.cdae").name == "sign")
   assert(classify("/a/GuardRail_a.dae").name == "guardrail")
   assert(classify("/a/pole_city1.dae").name == "pole")
   assert(classify("/a/streetlight_01.dae").name == "light")
-  assert(classify("/signs/house_big.dae") == nil)
-  assert(classify("/a/tree_pole_pine.dae") == nil)
-  assert(classify("/a/crate.dae") == nil)
+  assert(classify("/a/jersey_barrier.dae").name == "barrier")
+  assert(classify("/a/farm_gate.dae").name == "fence")
+  assert(classify("/a/trashcan.dae").name == "prop")
+  assert(classify("/a/crate.dae").name == "prop")
+  assert(isExcluded("/signs/house_big.dae"))
+  assert(isExcluded("/a/tree_pole_pine.dae"))
+  assert(not isExcluded("/a/streetlight_01.dae"))
+end
+
+tests["recognizes unknown names by size"] = function()
+  local expected = { eca_wooden_a = "pole", farm_thing = "fence", oil_can = "prop" }
+  local objects = {}
+  for name in pairs(expected) do
+    objects[name] = mock.addStatic("/levels/test/" .. name .. ".dae", vec3(10, #name * 3, 0))
+  end
+  local ignored = {}
+  for _, name in ipairs({ "bld_wall_part", "hanging_thing", "big_hall" }) do
+    table.insert(ignored, mock.addStatic("/levels/test/" .. name .. ".dae", vec3(20, 0, 0)))
+  end
+  local decoration = mock.addStatic("/levels/test/oil_can.dae", vec3(12, 0, 0))
+  decoration.fields.collisionType = "None"
+  globalDestruction_main.enable()
+  run(200)
+  assertNoErrors()
+  assert(#globalDestruction_scanner.getRecords() == 3)
+  for name, object in pairs(objects) do
+    assert(not hasCollision(object), name .. " still has static collision")
+    assertNear(object.position, vec3(10, #name * 3, 0), name .. " moved without impact")
+  end
+  for _, object in ipairs(ignored) do
+    assert(hasCollision(object), object.fields.shapeName .. " lost its collision")
+  end
+  globalDestruction_main.saveShapeReport()
+  for _, entry in ipairs(mock.files["settings/globalDestruction/shapes.json"]) do
+    for name, category in pairs(expected) do
+      if string.find(entry.shape, name, 1, true) then
+        assert(entry.category == category, name .. " is " .. entry.category)
+      end
+    end
+  end
 end
 
 local function checkSwap(invertStatic, invertVehicle)
@@ -88,15 +139,12 @@ local function checkSwap(invertStatic, invertVehicle)
   globalDestruction_main.enable()
   run(200)
   assertNoErrors()
-  assert(light.position.z < -100, "light is still in place")
-  assert(rail.position.z < -100, "rail is still in place")
-  assert(pole.position.z < -100, "forest pole is still in place")
+  assertNear(light.position, vec3(20, 5, 3), "light moved before impact")
+  assertNear(pole.position, vec3(0, 25, 2), "forest pole moved before impact")
+  assert(not hasCollision(light) and not hasCollision(rail) and not hasCollision(pole), "static collision is still there")
   assert(globalDestruction_swapper.getActiveCount() == 3)
-
-  local visual = findVisual("/levels/test/streetlight_01.dae")
-  assert(visual and not visual.hidden)
-  assertNear(visual.position, vec3(20, 5, 3), "visual moved before impact")
-  assertNear(visual:getTransform():getColumn(1), light:getTransform():getColumn(1), "visual rotation differs")
+  assert(mock.collisionReloads == 1)
+  assert(not findVisual("/levels/test/guardrail_4m.dae"), "visual created before impact")
 
   local railBody = findBody("gd_rail")
   local railCenter = vec3(-15, 0, 1) + rail:getTransform():getColumn(1) * 2
@@ -106,15 +154,19 @@ local function checkSwap(invertStatic, invertVehicle)
   -- podnosi cialo o metr
   railBody.position = railCenter + vec3(0, 0, 1)
   run(2)
-  assertNear(findVisual("/levels/test/guardrail_4m.dae").position, vec3(-15, 0, 2), "visual does not follow the body")
+  local visual = findVisual("/levels/test/guardrail_4m.dae")
+  assertNear(visual.position, vec3(-15, 0, 2), "visual does not follow the body")
+  assertNear(visual:getTransform():getColumn(1), rail:getTransform():getColumn(1), "visual rotation differs")
+  assert(rail.position.z < -100, "original is still visible after impact")
+  assert(mock.collisionReloads == 1, "impact reloaded the collision")
 
   globalDestruction_main.disable()
-  assertNear(light.position, vec3(20, 5, 3), "light not restored")
+  assert(mock.collisionReloads == 2)
   assertNear(rail.position, vec3(-15, 0, 1), "rail not restored")
-  assertNear(pole.position, vec3(0, 25, 2), "pole not restored")
+  assert(hasCollision(light) and hasCollision(rail) and hasCollision(pole), "collision not restored")
   assert(pole.scale == 1.5)
   assert(countVehicles() == 1, "bodies left behind")
-  assert(not findVisual("/levels/test/streetlight_01.dae"), "visual left behind")
+  assert(not findVisual("/levels/test/guardrail_4m.dae"), "visual left behind")
   assertNoErrors()
 end
 
@@ -122,17 +174,55 @@ tests["swaps, follows and restores"] = function() checkSwap(false, false) end
 tests["handles inverted static rotation"] = function() checkSwap(true, false) end
 tests["handles inverted vehicle rotation"] = function() checkSwap(false, true) end
 
-tests["far objects stay static and return after leaving"] = function()
-  local near = mock.addStatic("/levels/test/stop_sign.dae", vec3(30, 0, 0))
-  local far = mock.addStatic("/levels/test/stop_sign.dae", vec3(300, 0, 0))
+local function findBodyNear(position)
+  for _, vehicle in pairs(mock.vehicles) do
+    if vehicle ~= mock.player and vehicle.position:distance(position) < 3 then
+      return vehicle
+    end
+  end
+end
+
+tests["driving never reloads collision or spawns bodies"] = function()
+  for index = 1, 400 do
+    mock.addStatic("/levels/test/stop_sign.dae", vec3(index * 10, 6, 0))
+    mock.addStatic("/levels/test/guardrail_4m.dae", vec3(index * 10, -6, 0), yaw(90))
+  end
   globalDestruction_main.enable()
-  run(100)
-  assert(near.position.z < -100 and far.position.z == 0)
-  mock.player.position = vec3(300, 0, 0)
-  run(100)
-  assertNear(near.position, vec3(30, 0, 0), "near sign did not return")
-  assert(far.position.z < -100)
-  assert(countVehicles() == 2, "body was not reused")
+  run(300)
+  local reloads, spawns = mock.collisionReloads, mock.spawnCount
+  assert(reloads == 1 and spawns <= globalDestruction_config.poolSize)
+  mock.player.velocity = vec3(40, 0, 0)
+  for step = 1, 1500 do
+    local x = step * 2
+    mock.player.position = vec3(x, 0, 0)
+    run(1)
+    -- przeszkoda przed autem musi miec cialo, zanim auto dojedzie
+    if step > 30 and x % 10 == 0 then
+      assert(findBodyNear(vec3(x + 10, 6, 0)), "sign ahead has no body at " .. x)
+    end
+  end
+  assert(mock.collisionReloads == reloads, "collision was reloaded while driving")
+  assert(mock.spawnCount == spawns, "body was spawned while driving")
+  assertNoErrors()
+end
+
+tests["wrecks give their bodies back but stay visible"] = function()
+  for index = 1, 60 do
+    mock.addStatic("/levels/test/stop_sign.dae", vec3(index * 0.6, 10, 0))
+  end
+  globalDestruction_main.enable()
+  run(300)
+  assert(globalDestruction_swapper.getActiveCount() == globalDestruction_config.poolSize)
+  for _, vehicle in pairs(mock.vehicles) do
+    if vehicle ~= mock.player then vehicle.position = vehicle.position + vec3(0, 1, 0) end
+  end
+  run(400)
+  local wreckCount = 0
+  for _, object in pairs(mock.objects) do
+    if object.fields.collisionType == "None" then wreckCount = wreckCount + 1 end
+  end
+  assert(wreckCount == globalDestruction_config.poolSize, "wrecks: " .. wreckCount)
+  assert(mock.collisionReloads == 1)
   assertNoErrors()
 end
 
@@ -141,8 +231,8 @@ tests["respects the object limit"] = function()
     mock.addStatic("/levels/test/stop_sign.dae", vec3(index * 0.5, 10, 0))
   end
   globalDestruction_main.enable()
-  run(1500)
-  assert(globalDestruction_swapper.getActiveCount() == globalDestruction_config.maxActiveObjects)
+  run(500)
+  assert(globalDestruction_swapper.getActiveCount() == globalDestruction_config.poolSize)
   assertNoErrors()
 end
 
@@ -153,7 +243,7 @@ tests["cleans knocked objects and restores them on disable"] = function()
   findBody("gd_post").position = vec3(12, 0, 0)
   run(10)
   mock.player.position = vec3(50, 0, 0)
-  run(1200)
+  run(1500)
   assert(globalDestruction_swapper.getActiveCount() == 0, "debris was not cleaned")
   assert(sign.position.z < -100, "knocked sign respawned")
   globalDestruction_main.disable()
@@ -165,8 +255,8 @@ tests["skips oversized rails"] = function()
   local rail = mock.addStatic("/levels/test/guardrail_long.dae", vec3(5, 0, 0))
   globalDestruction_main.enable()
   run(100)
-  assert(rail.position.z == 0)
-  assert(not findVisual("/levels/test/guardrail_long.dae"), "hidden visual left behind")
+  assert(rail.position.z == 0 and hasCollision(rail))
+  assert(not findVisual("/levels/test/guardrail_long.dae"), "measuring copy left behind")
 end
 
 tests["one broken object does not stop the others"] = function()
@@ -174,7 +264,8 @@ tests["one broken object does not stop the others"] = function()
   local good = mock.addStatic("/levels/test/stop_sign.dae", vec3(8, 0, 0))
   globalDestruction_main.enable()
   run(100)
-  assert(broken.position.z == 0 and good.position.z < -100)
+  assert(hasCollision(broken) and not hasCollision(good))
+  assert(not findVisual("/levels/test/missing_sign.dae"), "measuring copy left behind")
 end
 
 tests["failed spawn leaves the world untouched"] = function()
@@ -182,7 +273,8 @@ tests["failed spawn leaves the world untouched"] = function()
   local sign = mock.addStatic("/levels/test/stop_sign.dae", vec3(5, 0, 0))
   globalDestruction_main.enable()
   run(100)
-  assert(sign.position.z == 0)
+  assertNear(sign.position, vec3(5, 0, 0), "sign moved")
+  assert(hasCollision(sign), "sign lost its collision")
 end
 
 tests["destroyed body does not crash the mod"] = function()
@@ -206,7 +298,24 @@ tests["mode change rebuilds bodies and is saved"] = function()
   run(100)
   assert(findBody("gd_post").config.vars["$gd_strength"] > arcadeStrength)
   assert(mock.files[globalDestruction_config.settingsFile].modeName == "realistic")
+  assert(mock.collisionReloads == 1, "mode change reloaded the collision")
   assertNoErrors()
+end
+
+tests["disabling at any moment restores the world"] = function()
+  for frames = 1, 60 do
+    loadMod()
+    local sign = mock.addStatic("/levels/test/stop_sign.dae", vec3(5, 0, 0))
+    local pole = mock.addForest("/levels/test/pole_city1.dae", vec3(9, 0, 0))
+    globalDestruction_main.enable()
+    run(frames)
+    globalDestruction_main.disable()
+    assertNear(sign.position, vec3(5, 0, 0), "sign displaced after " .. frames)
+    assertNear(pole.position, vec3(9, 0, 0), "pole displaced after " .. frames)
+    assert(hasCollision(sign) and hasCollision(pole), "no collision after " .. frames)
+    assert(countVehicles() == 1)
+    assertNoErrors()
+  end
 end
 
 tests["window buttons work"] = function()

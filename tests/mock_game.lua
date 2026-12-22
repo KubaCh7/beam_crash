@@ -1,5 +1,5 @@
 -- atrapa silnika BeamNG, tyle API, ile uzywa mod
-local mock = { logs = {}, files = {}, objects = {}, vehicles = {}, nextId = 100, collisionReloads = 0, toasts = {} }
+local mock = { logs = {}, files = {}, objects = {}, vehicles = {}, nextId = 100, collisionReloads = 0, collisionPositions = {}, spawnCount = 0, toasts = {} }
 
 local vectorMethods = {}
 local vectorMeta = { __index = vectorMethods }
@@ -120,7 +120,9 @@ function mock.addForest(shape, position, scale)
   function methods:getPosition() return item.position end
   function methods:getScale() return item.scale end
   function methods:getTransform() return makeMatrix(item.rotation, item.position) end
-  function methods:getData() return { getShapeFile = function() return item.shape end } end
+  function methods:getData()
+    return { getShapeFile = function() return item.shape end, getField = function() return item.collidable or "1" end }
+  end
   item.handle = methods
   table.insert(mock.forestItems, item)
   return item
@@ -179,13 +181,20 @@ spawn = { spawnVehicle = function(model, config, position, _, options)
   if mock.failSpawn then error("spawn refused") end
   local vehicle = mock.addVehicle(model, position)
   vehicle.config = config
+  mock.spawnCount = mock.spawnCount + 1
   return vehicle
 end }
 
 be = {
   getPlayerVehicle = function() return mock.player end,
   getObjectByID = function(_, id) return mock.vehicles[id] end,
-  reloadCollision = function() mock.collisionReloads = mock.collisionReloads + 1 end
+  -- kolizja zapamietuje polozenie z chwili przeladowania, tak jak w grze
+  reloadCollision = function()
+    mock.collisionReloads = mock.collisionReloads + 1
+    mock.collisionPositions = {}
+    for _, object in pairs(mock.objects) do mock.collisionPositions[object] = object.position end
+    for _, item in ipairs(mock.forestItems) do mock.collisionPositions[item] = item.position end
+  end
 }
 
 function serialize(value) return value end

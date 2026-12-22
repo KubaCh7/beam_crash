@@ -76,12 +76,14 @@ end
 local function drawStatus(state)
   local im = ui_imgui
   im.Separator()
-  if state.scanning then
+  if state.phase == "scanning" then
     im.Text("Scanning the map...")
-  else
-    im.Text("Matched objects: " .. state.matchedCount)
+  elseif state.phase == "preparing" then
+    im.Text(state.paused and "Unpause the game to continue" or state.progressText)
+  elseif state.phase == "running" then
+    im.Text("Destructible objects: " .. state.matchedCount)
+    im.Text("Physical right now: " .. state.activeCount .. " / " .. globalDestruction_config.poolSize)
   end
-  im.Text("Physical objects: " .. state.activeCount .. " / " .. globalDestruction_config.maxActiveObjects)
 end
 
 local function drawWindow(state, actions)

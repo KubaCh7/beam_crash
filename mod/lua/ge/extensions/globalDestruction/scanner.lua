@@ -7,8 +7,7 @@ local cellSize = 50
 
 local records = {}
 local cells = {}
-local shapeCounts = {}
-local categoryByShape = {}
+local infoByShape = {}
 local scanRoutine = nil
 
 local function getFileName(path)
@@ -28,11 +27,6 @@ end
 -- zwraca kategorie dla sciezki modelu albo nil
 local function classifyShape(shapePath)
   local fileName = getFileName(shapePath)
-  -- "street" zawiera "tree", wiec znika przed sprawdzeniem wykluczen
-  local nameWithoutStreet = string.gsub(fileName, "street", "")
-  if containsAny(nameWithoutStreet, globalDestruction_config.excludedKeywords) then
-    return nil
-  end
   for _, category in ipairs(globalDestruction_config.categories) do
     if containsAny(fileName, category.keywords) then
       return category
@@ -41,33 +35,44 @@ local function classifyShape(shapePath)
   return nil
 end
 
-local function getCategory(shapePath)
-  local cached = categoryByShape[shapePath]
-  if cached == nil then
-    cached = classifyShape(shapePath) or false
-    categoryByShape[shapePath] = cached
+local function isExcluded(shapePath)
+  -- "street" zawiera "tree", wiec znika przed sprawdzeniem wykluczen
+  local nameWithoutStreet = string.gsub(getFileName(shapePath), "street", "")
+  return containsAny(nameWithoutStreet, globalDestruction_config.excludedKeywords)
+end
+
+-- mowi, co wiadomo o modelu z samej nazwy
+local function getShapeInfo(shapePath)
+  local info = infoByShape[shapePath]
+  if not info then
+    info = {
+      excluded = isExcluded(shapePath),
+      category = classifyShape(shapePath),
+      canGuess = not containsAny(getFileName(shapePath), globalDestruction_config.excludedWhenGuessing),
+      count = 0
+    }
+    infoByShape[shapePath] = info
   end
-  return cached
+  return info
+end
+
+-- true, gdy model warto zmierzyc
+local function isCandidate(info)
+  return not info.excluded and (info.category ~= nil or info.canGuess)
 end
 
 local function getCellKey(cellX, cellY)
   return cellX .. ":" .. cellY
 end
 
-local function addRecord(record)
-  record.state = "static"
-  table.insert(records, record)
-  local cellX = math.floor(record.position.x / cellSize)
-  local cellY = math.floor(record.position.y / cellSize)
+local function addToGrid(record)
+  local cellX = math.floor(record.center.x / cellSize)
+  local cellY = math.floor(record.center.y / cellSize)
   local key = getCellKey(cellX, cellY)
   if not cells[key] then
     cells[key] = {}
   end
   table.insert(cells[key], record)
-end
-
-local function countShape(shapePath)
-  shapeCounts[shapePath] = (shapeCounts[shapePath] or 0) + 1
 end
 
 local function checkStaticObject(reference)
@@ -79,18 +84,27 @@ local function checkStaticObject(reference)
   if shapePath == "" then
     return
   end
-  countShape(shapePath)
-  local category = getCategory(shapePath)
-  if not category or object:isHidden() then
+  local info = getShapeInfo(shapePath)
+  info.count = info.count + 1
+  if not isCandidate(info) or object:isHidden() then
     return
   end
-  addRecord({
+  -- ozdoba bez kolizji nie jest przeszkoda, chyba ze wskazuje na nia nazwa
+  if not info.category and object:getField("collisionType", 0) == "None" then
+    return
+  end
+  table.insert(records, {
     kind = "static",
+    state = "found",
     objectId = object:getID(),
     shape = shapePath,
-    category = category,
     position = globalDestruction_engine.toVec3(object:getPosition())
   })
+end
+
+local function isForestItemSolid(itemData)
+  local success, value = pcall(function() return itemData:getField("collidable", 0) end)
+  return not success or (value ~= "0" and value ~= "false")
 end
 
 local function checkForestItem(item)
@@ -99,16 +113,22 @@ local function checkForestItem(item)
   if shapePath == "" then
     return
   end
-  countShape(shapePath)
-  local category = getCategory(shapePath)
-  if not category then
+  local info = getShapeInfo(shapePath)
+  info.count = info.count + 1
+  if not isCandidate(info) then
     return
   end
-  addRecord({
+  if info.solid == nil then
+    info.solid = isForestItemSolid(itemData)
+  end
+  if not info.category and not info.solid then
+    return
+  end
+  table.insert(records, {
     kind = "forest",
+    state = "found",
     item = item,
     shape = shapePath,
-    category = category,
     position = globalDestruction_engine.toVec3(item:getPosition())
   })
 end
@@ -127,13 +147,21 @@ local function getForestData()
   return forest:getData()
 end
 
-local function logSummary()
+-- zostawia tylko rekordy gotowe do uzycia i uklada je w siatke
+local function keepReadyRecords()
+  local readyRecords = {}
   local countByCategory = {}
+  cells = {}
   for _, record in ipairs(records) do
-    local label = record.category.name .. "/" .. record.kind
-    countByCategory[label] = (countByCategory[label] or 0) + 1
+    if record.state == "static" then
+      table.insert(readyRecords, record)
+      addToGrid(record)
+      local label = record.category.name .. "/" .. record.kind
+      countByCategory[label] = (countByCategory[label] or 0) + 1
+    end
   end
-  globalDestruction_engine.report("I", "scan finished, matched objects: " .. #records)
+  records = readyRecords
+  globalDestruction_engine.report("I", "destructible objects: " .. #records)
   for label, count in pairs(countByCategory) do
     globalDestruction_engine.report("I", "  " .. label .. ": " .. count)
   end
@@ -161,14 +189,13 @@ local function runScan()
     return forestData:getItems()
   end)
   checkList("check forest item", forestItems or {}, checkForestItem)
-  logSummary()
+  globalDestruction_engine.report("I", "scan finished, objects to measure: " .. #records)
 end
 
 local function clear()
   records = {}
   cells = {}
-  shapeCounts = {}
-  categoryByShape = {}
+  infoByShape = {}
   scanRoutine = nil
 end
 
@@ -195,7 +222,7 @@ local function update()
   return false
 end
 
--- zwraca statyczne obiekty w promieniu, od najblizszego
+-- zwraca stojace obiekty bez ciala w promieniu, od najblizszego
 local function findNearby(center, radius)
   local found = {}
   local minCellX = math.floor((center.x - radius) / cellSize)
@@ -206,7 +233,7 @@ local function findNearby(center, radius)
     for cellY = minCellY, maxCellY do
       local cell = cells[getCellKey(cellX, cellY)] or {}
       for _, record in ipairs(cell) do
-        local distance = record.position:distance(center)
+        local distance = record.center:distance(center)
         if record.state == "static" and distance <= radius then
           table.insert(found, { record = record, distance = distance })
         end
@@ -220,12 +247,12 @@ end
 -- zapisuje liste modeli z mapy, pomaga dobrac slowa kluczowe
 local function writeShapeReport(filePath)
   local report = {}
-  for shapePath, count in pairs(shapeCounts) do
-    local category = getCategory(shapePath)
+  for shapePath, info in pairs(infoByShape) do
     table.insert(report, {
       shape = shapePath,
-      count = count,
-      category = category and category.name or "none"
+      count = info.count,
+      category = info.resolvedName or "none",
+      size = info.size
     })
   end
   table.sort(report, function(first, second) return first.shape < second.shape end)
@@ -234,6 +261,9 @@ local function writeShapeReport(filePath)
 end
 
 M.classifyShape = classifyShape
+M.isExcluded = isExcluded
+M.getShapeInfo = getShapeInfo
+M.keepReadyRecords = keepReadyRecords
 M.getForestData = getForestData
 M.start = start
 M.update = update

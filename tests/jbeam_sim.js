@@ -71,7 +71,7 @@ function simulate(body, seconds, car) {
       let carForce = 0
       for (const node of body.nodes) {
         if (!node.solid || node.pos[2] > 2.2 || node.pos[2] < 0) continue
-        if (Math.abs(node.pos[0]) > 0.9) continue
+        if (Math.abs(node.pos[0] - car.center) > 0.9) continue
         const depth = car.position - node.pos[1]
         if (depth <= 0 || depth > 2) continue
         const push = depth * CAR_STIFFNESS / 8
@@ -106,7 +106,9 @@ for (const item of cases) {
     if (drift > 0.05 || brokenAtRest) { failures++; line += " UNSTABLE" }
     for (const speed of [3, 8, 15, 30]) {
       const body = loadBody(item.model, item.variables)
-      const car = { position: -0.5, speed }
+      // uderzenie liczy tylko wezly, wiec auto celuje w najblizszy, a nie w przerwe miedzy nimi
+      const center = Math.min(...body.nodes.filter(node => node.solid).map(node => Math.abs(node.pos[0])))
+      const car = { position: -1.2, speed, center: center > 0.9 ? center : 0 }
       simulate(body, 1, car)
       const broken = body.beams.some(beam => beam.broken)
       const kmh = Math.round(speed * 3.6)

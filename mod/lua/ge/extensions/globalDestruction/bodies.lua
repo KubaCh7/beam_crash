@@ -1,7 +1,7 @@
 -- zarzadza pula niewidocznych cial JBeam, ktore licza fizyke
 local M = {}
 
-M.dependencies = { "globalDestruction_config", "globalDestruction_engine" }
+M.dependencies = { "globalDestruction_config", "globalDestruction_engine", "globalDestruction_shapes" }
 
 local parkDepth = 1500
 local framesToWarmUp = 5
@@ -11,12 +11,31 @@ local bodies = {}
 local rotationVariants = { "direct", "inverted", "turned", "turnedInverted" }
 local rotationVariantIndex = 1
 
-local function clampValue(value, lowest, highest)
-  return math.max(lowest, math.min(highest, value))
-end
+-- malo rozmiarow oznacza malo roznych cial, wiec pula pasuje do wielu obiektow
+local sizeSteps = {
+  postHeight = { 1, 1.5, 2.5, 4, 6, 9, 13 },
+  postThickness = { 0.12, 0.2 },
+  railHalfLength = { 0.2, 0.35, 0.6, 1, 1.5, 2, 3, 4.5, 6.5, 9 },
+  railThickness = { 0.12, 0.2, 0.4, 0.8 },
+  railHeight = { 0.5, 0.8, 1.1, 1.6, 2.2, 3 }
+}
+-- cialo nie moze byc duzo wieksze od obiektu, bo auto uderza w powietrze
+local comparedVariables = { "$gd_height", "$gd_length", "$gd_thick" }
+local maxSizeRatio = 1.4
+local minSizeRatio = 0.3
 
-local function roundTo(value, step)
-  return math.floor(value / step + 0.5) * step
+-- zwraca krok najblizszy wartosci, liczac stosunkiem, a nie roznica
+local function pickStep(value, steps)
+  local bestStep = steps[1]
+  local bestRatio = math.huge
+  for _, step in ipairs(steps) do
+    local ratio = math.max(step / value, value / step)
+    if ratio < bestRatio then
+      bestRatio = ratio
+      bestStep = step
+    end
+  end
+  return bestStep
 end
 
 local function getSettings(record, modeName)
@@ -31,21 +50,11 @@ local function addStiffness(variables, nodeMass)
 end
 
 local function describePost(record, settings)
-  local bounds = record.bounds
-  local height = bounds.max.z
-  local spreadX = bounds.max.x - bounds.min.x
-  local spreadY = bounds.max.y - bounds.min.y
-  if height < 0.5 or height > globalDestruction_config.maxPostHeight then
-    return nil, "post height " .. string.format("%.1f", height)
-  end
-  if math.max(spreadX, spreadY) > globalDestruction_config.maxPostSpread then
-    return nil, "post spread " .. string.format("%.1f", math.max(spreadX, spreadY))
-  end
-  local halfWidth = clampValue(math.min(spreadX, spreadY) / 2, 0.12, 0.2)
+  local size = globalDestruction_shapes.measure(record.bounds)
   local postNodeCount = 20
   local variables = {
-    ["$gd_thick"] = roundTo(halfWidth, 0.04),
-    ["$gd_height"] = math.max(roundTo(height, 0.5), 1),
+    ["$gd_thick"] = pickStep(math.max(size.thin / 2, 0.05), sizeSteps.postThickness),
+    ["$gd_height"] = pickStep(size.height, sizeSteps.postHeight),
     ["$gd_strength"] = settings.strength
   }
   addStiffness(variables, settings.mass / postNodeCount)
@@ -57,49 +66,53 @@ local function describePost(record, settings)
   }
 end
 
+-- box liczy mase z objetosci, rail z dlugosci
+local function getRailMass(record, settings, halfLength, halfThickness, height)
+  if record.category.body == "box" then
+    local volume = halfLength * 2 * halfThickness * 2 * height
+    return math.max(volume * settings.mass, 5)
+  end
+  return math.max(settings.mass * halfLength * 2, 5)
+end
+
 local function describeRail(record, settings)
   local bounds = record.bounds
-  local spreadX = bounds.max.x - bounds.min.x
-  local spreadY = bounds.max.y - bounds.min.y
-  local length = math.max(spreadX, spreadY)
-  local height = bounds.max.z
-  if length > globalDestruction_config.maxRailLength or length < 0.8 then
-    return nil, "rail length " .. string.format("%.1f", length)
-  end
-  if height < 0.4 or height > globalDestruction_config.maxRailHeight then
-    return nil, "rail height " .. string.format("%.1f", height)
-  end
-  local halfThickness = clampValue(math.min(spreadX, spreadY) / 2, 0.12, 0.25)
+  local size = globalDestruction_shapes.measure(bounds)
   local railNodeCount = 16
+  local halfLength = pickStep(size.wide / 2, sizeSteps.railHalfLength)
+  local halfThickness = pickStep(math.max(size.thin / 2, 0.05), sizeSteps.railThickness)
+  local height = pickStep(size.height, sizeSteps.railHeight)
   local variables = {
-    ["$gd_length"] = roundTo(length / 2, 0.25),
-    ["$gd_thick"] = roundTo(halfThickness, 0.04),
-    ["$gd_height"] = roundTo(height, 0.1),
+    ["$gd_length"] = halfLength,
+    ["$gd_thick"] = halfThickness,
+    ["$gd_height"] = height,
     ["$gd_strength"] = settings.strength
   }
-  addStiffness(variables, settings.mass * length / railNodeCount)
+  addStiffness(variables, getRailMass(record, settings, halfLength, halfThickness, height) / railNodeCount)
   local frame = record.meshFrame
-  local center = vec3((bounds.min.x + bounds.max.x) / 2, (bounds.min.y + bounds.max.y) / 2, 0)
-  local position = frame.pos + globalDestruction_engine.localToWorldVector(frame, center)
   -- cialo ma dlugosc wzdluz osi X, model moze miec ja wzdluz osi Y
   local axisY = frame.y
-  if spreadY > spreadX then
+  if bounds.max.y - bounds.min.y > bounds.max.x - bounds.min.x then
     axisY = frame.x * -1
   end
   return {
     model = "gd_rail",
     variables = variables,
-    frame = globalDestruction_engine.makeFrame(position, axisY, frame.z)
+    frame = globalDestruction_engine.makeFrame(record.center, axisY, frame.z)
   }
 end
 
--- opisuje cialo dla obiektu, przy zlych wymiarach zwraca nil i powod
+-- opisuje cialo dla zmierzonego obiektu
 local function describe(record, modeName)
   local settings = getSettings(record, modeName)
-  if record.category.body == "rail" then
-    return describeRail(record, settings)
+  local description = nil
+  if record.category.body == "post" then
+    description = describePost(record, settings)
+  else
+    description = describeRail(record, settings)
   end
-  return describePost(record, settings)
+  description.poolKey = M.getPoolKey(description)
+  return description
 end
 
 local function getPoolKey(description)
@@ -127,9 +140,10 @@ local function setActive(vehicle, active)
   end
 end
 
+-- tworzy cialo pod mapa, robi to tylko podczas przygotowania
 local function spawnBody(description, center)
   bodyCounter = bodyCounter + 1
-  local parkPosition = vec3(center.x + (bodyCounter % 10) * 40, center.y, center.z - parkDepth)
+  local parkPosition = vec3(center.x + (bodyCounter % 10) * 40, center.y + math.floor(bodyCounter / 10) * 40, center.z - parkDepth)
   local partConfig = serialize({ parts = {}, vars = description.variables })
   local startTime = os.clock()
   local vehicle = spawn.spawnVehicle(description.model, partConfig, parkPosition, quat(0, 0, 0, 1), {
@@ -148,7 +162,10 @@ local function spawnBody(description, center)
   pcall(function() vehicle.excludeFromMap = true end)
   local body = {
     vehicleId = vehicle:getID(),
-    poolKey = getPoolKey(description),
+    model = description.model,
+    variables = description.variables,
+    poolKey = description.poolKey,
+    parkPosition = parkPosition,
     inUse = false,
     warmUpFrames = framesToWarmUp
   }
@@ -156,33 +173,67 @@ local function spawnBody(description, center)
   return body
 end
 
-local function findIdleBody(poolKey)
+-- zwraca kare za niedopasowanie albo nil, gdy cialo sie nie nadaje
+local function compareBody(body, description)
+  if body.model ~= description.model then
+    return nil
+  end
+  if body.poolKey == description.poolKey then
+    return 0
+  end
+  local penalty = 1
+  for _, name in ipairs(comparedVariables) do
+    local wanted = description.variables[name]
+    if wanted then
+      local ratio = body.variables[name] / wanted
+      if ratio > maxSizeRatio or ratio < minSizeRatio then
+        return nil
+      end
+      penalty = penalty + math.abs(math.log(ratio))
+    end
+  end
+  local strengthRatio = body.variables["$gd_strength"] / description.variables["$gd_strength"]
+  return penalty + math.abs(math.log(strengthRatio))
+end
+
+local function fits(body, description)
+  return compareBody(body, description) ~= nil
+end
+
+local function findBestBody(description, isAllowed)
+  local bestBody = nil
+  local bestPenalty = math.huge
   for _, body in pairs(bodies) do
-    if not body.inUse and body.poolKey == poolKey then
-      return body
+    local penalty = isAllowed(body) and compareBody(body, description)
+    if penalty and penalty < bestPenalty then
+      bestPenalty = penalty
+      bestBody = body
     end
   end
-  return nil
+  return bestBody
 end
 
--- bierze cialo z puli albo tworzy nowe, drugi wynik mowi, czy powstalo nowe
-local function acquire(description, center)
-  local body = findIdleBody(getPoolKey(description))
-  local created = false
-  if not body then
-    local success, spawned = globalDestruction_engine.try("spawn body", spawnBody, description, center)
-    if not success then
-      return nil, true
-    end
-    body = spawned
-    created = true
+-- bierze z puli najlepiej pasujace wolne cialo
+local function acquire(description)
+  local body = findBestBody(description, function(candidate) return not candidate.inUse end)
+  if body then
+    body.inUse = true
   end
-  body.inUse = true
-  return body, created
+  return body
 end
 
-local function isWarm(body)
-  return body.warmUpFrames <= 0
+-- mowi, czy w puli istnieje cialo pasujace do opisu
+local function hasSuitableBody(description)
+  return findBestBody(description, function() return true end) ~= nil
+end
+
+local function isAllWarm()
+  for _, body in pairs(bodies) do
+    if body.warmUpFrames > 0 then
+      return false
+    end
+  end
+  return true
 end
 
 local function update()
@@ -251,8 +302,8 @@ local function release(body)
     return
   end
   globalDestruction_engine.try("park body", function()
-    local position = vehicle:getPosition()
-    vehicle:setPositionRotation(position.x, position.y, position.z - parkDepth, 0, 0, 0, 1)
+    local position = body.parkPosition
+    vehicle:setPositionRotation(position.x, position.y, position.z, 0, 0, 0, 1)
     setActive(vehicle, false)
   end)
   body.inUse = false
@@ -280,8 +331,12 @@ local function forget(vehicleId)
 end
 
 M.describe = describe
+M.getPoolKey = getPoolKey
+M.spawnBody = spawnBody
 M.acquire = acquire
-M.isWarm = isWarm
+M.fits = fits
+M.hasSuitableBody = hasSuitableBody
+M.isAllWarm = isAllWarm
 M.update = update
 M.place = place
 M.readFrame = readFrame

@@ -5,7 +5,7 @@ M.dependencies = { "globalDestruction_config", "globalDestruction_engine", "glob
 
 local hiddenDepth = 2000
 local visualCounter = 0
--- wymiary modelu nie zmieniaja sie, wiec mierzy kazdy ksztalt i skale raz
+-- wymiary modelu nie zmieniaja sie, wiec mierzy kazdy ksztalt raz
 local boundsByShape = {}
 
 local function getHiddenPosition(position)
@@ -106,37 +106,54 @@ local function createVisual(record)
   return visual
 end
 
--- mierzy model bez obrotu, wiec swiatowy box ma osie modelu
-local function measureVisual(record, visual)
-  local scale = readOriginalScale(record)
-  local cacheKey = string.format("%s|%.2f|%.2f|%.2f", record.shape, scale.x, scale.y, scale.z)
-  if boundsByShape[cacheKey] then
-    return boundsByShape[cacheKey]
-  end
+-- mierzy model bez obrotu i w skali 1, wiec swiatowy box ma osie modelu
+local function measureShape(record)
+  local visual = createVisual(record)
   local position = getHiddenPosition(record.position)
+  visual:setScale(globalDestruction_engine.toPoint(vec3(1, 1, 1)))
   visual:setPosRot(position.x, position.y, position.z, 0, 0, 0, 1)
-  local box = visual:getWorldBox()
-  local bounds = {
-    min = globalDestruction_engine.toVec3(box.minExtents) - position,
-    max = globalDestruction_engine.toVec3(box.maxExtents) - position
-  }
-  boundsByShape[cacheKey] = bounds
-  return bounds
+  local success, result = pcall(function()
+    local box = visual:getWorldBox()
+    return {
+      min = globalDestruction_engine.toVec3(box.minExtents) - position,
+      max = globalDestruction_engine.toVec3(box.maxExtents) - position
+    }
+  end)
+  visual:delete()
+  if not success then
+    error(result)
+  end
+  return result
 end
 
--- tworzy ukryta kopie i zapisuje w rekordzie jej wymiary i polozenie
-local function prepareVisual(record)
+local function scaleVector(vector, scale)
+  return vec3(vector.x * scale.x, vector.y * scale.y, vector.z * scale.z)
+end
+
+-- zapisuje w rekordzie uklad, wymiary i srodek, zwraca true po zmierzeniu nowego modelu
+local function measureRecord(record)
+  local isNewShape = boundsByShape[record.shape] == nil
+  if isNewShape then
+    boundsByShape[record.shape] = false
+    boundsByShape[record.shape] = measureShape(record)
+  end
+  local shapeBounds = boundsByShape[record.shape]
+  if not shapeBounds then
+    error("shape cannot be measured: " .. record.shape)
+  end
+  local scale = readOriginalScale(record)
   record.meshFrame = readOriginalFrame(record)
+  record.bounds = { min = scaleVector(shapeBounds.min, scale), max = scaleVector(shapeBounds.max, scale) }
+  local middle = vec3((record.bounds.min.x + record.bounds.max.x) / 2, (record.bounds.min.y + record.bounds.max.y) / 2, 0)
+  record.center = record.meshFrame.pos + globalDestruction_engine.localToWorldVector(record.meshFrame, middle)
+  return isNewShape
+end
+
+-- stawia ruchoma kopie w miejscu oryginalu
+local function showVisual(record)
   local visual = createVisual(record)
   record.visualId = visual:getID()
-  record.bounds = measureVisual(record, visual)
-  visual:setHidden(true)
-end
-
-local function showVisual(record)
-  local visual = scenetree.findObjectById(record.visualId)
   globalDestruction_engine.setObjectFrame(visual, record.meshFrame)
-  visual:setHidden(false)
 end
 
 local function moveVisual(record, frame)
@@ -161,7 +178,7 @@ end
 
 M.hideOriginal = hideOriginal
 M.restoreOriginal = restoreOriginal
-M.prepareVisual = prepareVisual
+M.measureRecord = measureRecord
 M.showVisual = showVisual
 M.moveVisual = moveVisual
 M.deleteVisual = deleteVisual

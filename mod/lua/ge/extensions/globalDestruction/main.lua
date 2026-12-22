@@ -3,12 +3,14 @@ local M = {}
 
 M.dependencies = {
   "globalDestruction_config", "globalDestruction_engine", "globalDestruction_scanner",
-  "globalDestruction_worldObjects", "globalDestruction_bodies", "globalDestruction_swapper",
+  "globalDestruction_shapes", "globalDestruction_worldObjects", "globalDestruction_bodies",
+  "globalDestruction_planner", "globalDestruction_preparation", "globalDestruction_swapper",
   "globalDestruction_ui"
 }
 
 local enabled = false
-local scanning = false
+-- kolejne etapy: scanning, preparing, running
+local phase = "off"
 local settings = { modeName = "arcade", showLabel = true }
 
 local function saveSettings()
@@ -41,8 +43,7 @@ local function enable()
     return
   end
   enabled = true
-  scanning = true
-  globalDestruction_swapper.modeName = settings.modeName
+  phase = "scanning"
   globalDestruction_scanner.start()
   globalDestruction_ui.showToast("Destruction", "Destruction is enabled.")
   globalDestruction_engine.report("I", "enabled, mode: " .. settings.modeName .. ", game: " .. tostring(beamng_versionb))
@@ -53,10 +54,44 @@ local function disable()
     return
   end
   enabled = false
-  scanning = false
+  phase = "off"
   globalDestruction_swapper.restoreAll()
+  if globalDestruction_preparation.isCollisionRemoved() then
+    globalDestruction_engine.reloadCollision()
+  end
+  globalDestruction_preparation.cancel()
   globalDestruction_scanner.clear()
   globalDestruction_ui.showToast("Destruction", "Destruction is disabled.")
+end
+
+local function getPlayerVehicleSafe()
+  local vehicle = be:getPlayerVehicle(0)
+  if not vehicle or globalDestruction_bodies.isBody(vehicle:getID()) then
+    return nil
+  end
+  return vehicle
+end
+
+local function getPlayerPosition()
+  local vehicle = getPlayerVehicleSafe()
+  if vehicle then
+    return globalDestruction_engine.toVec3(vehicle:getPosition())
+  end
+  return vec3(0, 0, 0)
+end
+
+-- masa i wytrzymalosc sa wpisane w ciala, wiec tworzy je od nowa
+local function rebuildBodies()
+  if phase == "scanning" then
+    return
+  end
+  globalDestruction_swapper.restoreAll()
+  if phase == "running" then
+    globalDestruction_preparation.startModeChange(settings.modeName, getPlayerPosition())
+  else
+    globalDestruction_preparation.start(settings.modeName, getPlayerPosition())
+  end
+  phase = "preparing"
 end
 
 local function setMode(modeName)
@@ -69,9 +104,7 @@ local function setMode(modeName)
   saveSettings()
   globalDestruction_ui.showCaption(mode.caption)
   if enabled then
-    -- masa i wytrzymalosc sa wpisane w ciala, wiec tworzy je od nowa
-    globalDestruction_swapper.restoreAll()
-    globalDestruction_swapper.modeName = modeName
+    rebuildBodies()
   end
 end
 
@@ -96,23 +129,21 @@ local actions = {
   saveShapeReport = saveShapeReport
 }
 
-local function getPlayerVehicleSafe()
-  local vehicle = be:getPlayerVehicle(0)
-  if not vehicle or globalDestruction_bodies.isBody(vehicle:getID()) then
-    return nil
+local function updatePreparation()
+  local finished, success = globalDestruction_preparation.update()
+  if not finished then
+    return
   end
-  return vehicle
+  if not success then
+    globalDestruction_ui.showToast("Destruction", "Preparation failed, see the log.")
+    disable()
+    return
+  end
+  phase = "running"
+  globalDestruction_ui.showToast("Destruction", "Destruction is ready.")
 end
 
-local function updateWorld(simulationDelta)
-  if scanning then
-    scanning = not globalDestruction_scanner.update()
-    return
-  end
-  -- podczas pauzy nic nie zamienia
-  if simulationDelta <= 0 then
-    return
-  end
+local function updateRunning(simulationDelta)
   local vehicle = getPlayerVehicleSafe()
   if not vehicle then
     return
@@ -120,6 +151,25 @@ local function updateWorld(simulationDelta)
   local position = globalDestruction_engine.toVec3(vehicle:getPosition())
   local velocity = globalDestruction_engine.toVec3(vehicle:getVelocity())
   globalDestruction_swapper.updateSearch(simulationDelta, position, velocity)
+end
+
+local function updateWorld(simulationDelta)
+  if phase == "scanning" then
+    if globalDestruction_scanner.update() then
+      phase = "preparing"
+      globalDestruction_preparation.start(settings.modeName, getPlayerPosition())
+    end
+    return
+  end
+  -- ciala musza chwile popracowac, a podczas pauzy fizyka stoi
+  if simulationDelta <= 0 then
+    return
+  end
+  if phase == "preparing" then
+    updatePreparation()
+  else
+    updateRunning(simulationDelta)
+  end
 end
 
 local function onUpdate(realDelta, simulationDelta)
@@ -131,7 +181,9 @@ local function onUpdate(realDelta, simulationDelta)
   end
   globalDestruction_ui.draw(realDelta, {
     enabled = enabled,
-    scanning = scanning,
+    phase = phase,
+    progressText = globalDestruction_preparation.getProgressText(),
+    paused = simulationDelta <= 0,
     modeName = settings.modeName,
     showLabel = settings.showLabel,
     matchedCount = #globalDestruction_scanner.getRecords(),
@@ -140,7 +192,7 @@ local function onUpdate(realDelta, simulationDelta)
 end
 
 local function onPreRender(realDelta, simulationDelta)
-  if not enabled or scanning or not isLevelReady() or simulationDelta <= 0 then
+  if phase ~= "running" or not isLevelReady() or simulationDelta <= 0 then
     return
   end
   globalDestruction_engine.try("update objects", function()
@@ -169,16 +221,17 @@ end
 -- kopie wizualne nie naleza do mapy, wiec usuwa je sam, reszta znika z mapa
 local function onClientEndMission()
   enabled = false
-  scanning = false
+  phase = "off"
   for _, record in ipairs(globalDestruction_scanner.getRecords()) do
     globalDestruction_worldObjects.deleteVisual(record)
   end
   globalDestruction_swapper.forgetAll()
+  globalDestruction_preparation.cancel()
   globalDestruction_scanner.clear()
 end
 
 local function onVehicleDestroyed(vehicleId)
-  globalDestruction_swapper.onBodyDestroyed(vehicleId)
+  globalDestruction_bodies.forget(vehicleId)
 end
 
 -- edytor moglby zapisac mape z ukrytymi obiektami, wiec przywraca swiat
