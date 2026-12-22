@@ -1,14 +1,20 @@
 # Global Destruction
 
+[![Download mod](media/download-mod.svg)](https://github.com/KubaCh7/beam_crash/releases/latest/download/GlobalDestruction.zip)
+[![Watch preview](media/watch-preview.svg)](https://github.com/KubaCh7/beam_crash/raw/claude/focused-goodall-igzqdg/media/destruction-preview.mp4)
+
+[![Preview frame](media/preview.jpg)](https://github.com/KubaCh7/beam_crash/raw/claude/focused-goodall-igzqdg/media/destruction-preview.mp4)
+
+*The preview is a Blender simulation of the target look, not in-game footage. The current mod does not bend objects and has no buildings yet.*
+
 A BeamNG.drive mod that makes roadside objects physical. Stage 1 covers street lights, traffic signals, poles, signs and guardrails.
 
 **Status: not yet tested in the game.** The code passes tests against a mock of the engine API and a simplified physics check. Written for BeamNG.drive 0.41.
 
 ## Install
 
-1. Get `GlobalDestruction.zip`: open the latest run on the Actions tab and download the `GlobalDestruction` artifact, or run `./build.sh` (needs LuaJIT, Node, Python and zip).
-2. GitHub wraps artifacts in a second zip. Unpack it once.
-3. Put `GlobalDestruction.zip` in the `mods` folder of your BeamNG user folder. Do not unpack this one.
+1. Press **Download mod** above. To build it yourself, run `./build.sh` (needs LuaJIT, Node, Python and zip).
+2. Put `GlobalDestruction.zip` in the `mods` folder of your BeamNG user folder. Do not unpack it.
 
 ## Use
 
