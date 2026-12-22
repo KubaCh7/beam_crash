@@ -79,7 +79,7 @@ M.modes = {
     label = "Arcade",
     caption = "Light objects. Low resistance.",
     objects = {
-      guardrail = { mass = 12, strength = 9000 },
+      guardrail = { mass = 6, strength = 4500 },
       signal = { mass = 90, strength = 9000 },
       light = { mass = 80, strength = 8000 },
       sign = { mass = 15, strength = 2500 },
@@ -92,9 +92,9 @@ M.modes = {
     objects = {
       guardrail = { mass = 30, strength = 28000 },
       signal = { mass = 260, strength = 38000 },
-      light = { mass = 220, strength = 32000 },
+      light = { mass = 290, strength = 42000 },
       sign = { mass = 40, strength = 8000 },
-      pole = { mass = 200, strength = 30000 }
+      pole = { mass = 260, strength = 40000 }
     }
   }
 }
