@@ -4,8 +4,8 @@ local M = {}
 M.dependencies = {
   "globalDestruction_config", "globalDestruction_engine", "globalDestruction_scanner",
   "globalDestruction_shapes", "globalDestruction_worldObjects", "globalDestruction_bodies",
-  "globalDestruction_planner", "globalDestruction_preparation", "globalDestruction_swapper",
-  "globalDestruction_ui"
+  "globalDestruction_planner", "globalDestruction_collisionCheck", "globalDestruction_preparation",
+  "globalDestruction_swapper", "globalDestruction_impactReport", "globalDestruction_ui"
 }
 
 local enabled = false
@@ -44,6 +44,7 @@ local function enable()
   end
   enabled = true
   phase = "scanning"
+  globalDestruction_impactReport.clear()
   globalDestruction_scanner.start()
   globalDestruction_ui.showToast("Destruction", "Destruction is enabled.")
   globalDestruction_engine.report("I", "enabled, mode: " .. settings.modeName .. ", game: " .. tostring(beamng_versionb))
@@ -80,16 +81,26 @@ local function getPlayerPosition()
   return vec3(0, 0, 0)
 end
 
+local function restartPreparation()
+  local collisionWasRemoved = globalDestruction_preparation.isCollisionRemoved()
+  globalDestruction_swapper.restoreAll()
+  if collisionWasRemoved then
+    globalDestruction_engine.reloadCollision()
+  end
+  globalDestruction_preparation.cancel()
+  globalDestruction_preparation.start(settings.modeName, getPlayerPosition())
+end
+
 -- masa i wytrzymalosc sa wpisane w ciala, wiec tworzy je od nowa
 local function rebuildBodies()
   if phase == "scanning" then
     return
   end
-  globalDestruction_swapper.restoreAll()
   if phase == "running" then
+    globalDestruction_swapper.releaseBodies()
     globalDestruction_preparation.startModeChange(settings.modeName, getPlayerPosition())
   else
-    globalDestruction_preparation.start(settings.modeName, getPlayerPosition())
+    restartPreparation()
   end
   phase = "preparing"
 end
@@ -151,6 +162,8 @@ local function updateRunning(simulationDelta)
   local position = globalDestruction_engine.toVec3(vehicle:getPosition())
   local velocity = globalDestruction_engine.toVec3(vehicle:getVelocity())
   globalDestruction_swapper.updateSearch(simulationDelta, position, velocity)
+  local forward = globalDestruction_engine.toVec3(vehicle:getDirectionVector())
+  globalDestruction_engine.try("impact report", globalDestruction_impactReport.update, simulationDelta, position, velocity, forward)
 end
 
 local function updateWorld(simulationDelta)
@@ -183,6 +196,8 @@ local function onUpdate(realDelta, simulationDelta)
     enabled = enabled,
     phase = phase,
     progressText = globalDestruction_preparation.getProgressText(),
+    collisionText = globalDestruction_preparation.getCollisionText(),
+    impactText = globalDestruction_impactReport.getLastText(),
     paused = simulationDelta <= 0,
     modeName = settings.modeName,
     showLabel = settings.showLabel,
@@ -226,6 +241,7 @@ local function onClientEndMission()
     globalDestruction_worldObjects.deleteVisual(record)
   end
   globalDestruction_swapper.forgetAll()
+  globalDestruction_impactReport.clear()
   globalDestruction_preparation.cancel()
   globalDestruction_scanner.clear()
 end

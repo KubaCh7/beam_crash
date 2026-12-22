@@ -9,7 +9,7 @@
 
 A BeamNG.drive mod that makes roadside objects physical. It covers street lights, traffic signals, poles, posts, signs, guardrails, fences, gates, barriers and small props on any map.
 
-**Status: early test version.** The first in-game test of v0.1.0 showed a freeze every few seconds. v0.1.1 is a rewrite that removes the cause, and it has only been tested against a mock of the engine API so far. Written for BeamNG.drive 0.41.
+**Status: early test version.** In-game tests of v0.1.1 confirmed that the mod loads and finds objects, but some poles were still solid. v0.1.2 fixes three possible causes and has only been tested against a mock of the engine API so far. Written for BeamNG.drive 0.41.
 
 ## Install
 
@@ -28,9 +28,9 @@ The mode and the HUD label setting are saved. The mod itself always starts disab
 ## How it works
 
 1. Objects are recognized by model file name, using the keywords in `mod/lua/ge/extensions/globalDestruction/config.lua`. Unknown names are recognized by size: thin and tall is a post, low and long is a fence, small is a prop.
-2. When you enable the mod, it creates a fixed pool of invisible JBeam bodies and reloads the map collision once without the recognized objects.
-3. While you drive, the nearest objects borrow bodies from the pool. Nothing is spawned and no collision is reloaded.
-4. An object that gets hit is replaced by a copy that follows its body.
+2. When you enable the mod, it creates a fixed pool of invisible JBeam bodies. Every recognized object is replaced by a copy without collision, the original goes under the map, and the map collision is reloaded once.
+3. The mod then casts rays at a sample of objects to check that the old collision is really gone. The result is shown as **Collision check**.
+4. While you drive, the nearest objects borrow bodies from the pool. Nothing is spawned and no collision is reloaded. A copy follows its body when it gets hit.
 
 ## Known limitations
 
@@ -41,6 +41,10 @@ The mode and the HUD label setting are saved. The mod itself always starts disab
 - Wires do not fall with their poles.
 - Recognition by size can make mistakes. Add a word to `excludedWhenGuessing` in the config to exclude a model.
 - Opening the World Editor disables the mod, so a map cannot be saved with hidden objects.
+
+## Something does not break?
+
+After a crash the window shows **Last hit** with the model name and the reason, for example `excluded name` or `physics body did not break`. The log lists the four nearest objects in lines starting with `[GlobalDestruction] impact:`.
 
 ## Tuning keywords
 

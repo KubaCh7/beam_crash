@@ -83,13 +83,19 @@ local function drawStatus(state)
   elseif state.phase == "running" then
     im.Text("Destructible objects: " .. state.matchedCount)
     im.Text("Physical right now: " .. state.activeCount .. " / " .. globalDestruction_config.poolSize)
+    if state.collisionText then
+      im.Text("Collision check: " .. state.collisionText)
+    end
+    if state.impactText then
+      im.Text("Last hit: " .. state.impactText)
+    end
   end
 end
 
 local function drawWindow(state, actions)
   local im = ui_imgui
   local openPointer = im.BoolPtr(true)
-  im.SetNextWindowSize(im.ImVec2(340, 300), im.Cond_FirstUseEver)
+  im.SetNextWindowSize(im.ImVec2(340, 380), im.Cond_FirstUseEver)
   im.Begin("Destruction", openPointer)
   if state.enabled then
     if drawButton("Disable destruction", 308, false) then

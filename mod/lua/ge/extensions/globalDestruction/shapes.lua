@@ -4,7 +4,8 @@ local M = {}
 M.dependencies = { "globalDestruction_config" }
 
 local maxThinPole = 0.35
-local maxThickPole = 0.7
+-- slup z poprzeczka albo transformatorem jest grubszy niz sam drag
+local maxThickPole = 1.0
 local maxPoleWidthRatio = 0.3
 local maxRailThickness = 0.7
 local maxBottomHeight = 0.5

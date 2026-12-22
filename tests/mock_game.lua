@@ -68,6 +68,7 @@ end
 local objectMethods = {}
 local objectMeta = { __index = objectMethods }
 function objectMethods:getID() return self.id end
+function objectMethods:getClassName() return self.class end
 function objectMethods:getField(name) return self.fields[name] or "" end
 function objectMethods:setField(name, _, value)
   assert(type(value) == "string", "setField expects a string")
@@ -145,15 +146,51 @@ core_forest = { getForestObject = function()
   end }
 end }
 
+local function makeGroup(children)
+  return {
+    getClassName = function() return "SimGroup" end,
+    getCount = function() return #children end,
+    getObject = function(_, index) return children[index + 1] end
+  }
+end
+
+local function listObjects()
+  local list = {}
+  for _, object in pairs(mock.objects) do table.insert(list, object) end
+  return list
+end
+
 scenetree = {
+  -- jak w grze zwraca nazwy, a nazwy moga sie powtarzac
   findClassObjects = function()
-    local ids = {}
-    for id in pairs(mock.objects) do table.insert(ids, tostring(id)) end
-    return ids
+    local names = {}
+    for _, object in ipairs(listObjects()) do table.insert(names, object.name or tostring(object.id)) end
+    return names
   end,
   findObjectById = function(id) return mock.objects[id] end,
-  findObject = function() return nil end
+  findObject = function(name)
+    if name == "MissionGroup" then
+      return mock.noSceneTree and nil or makeGroup({ makeGroup(listObjects()) })
+    end
+    for _, object in ipairs(listObjects()) do
+      if object.name == name then return object end
+    end
+  end
 }
+
+-- trafia w srodek obiektu, ktory ma kolizje w chwili przeladowania
+function castRayStatic(origin, direction, length)
+  for target, position in pairs(mock.collisionPositions) do
+    local offset = position - origin
+    local along = offset:dot(direction)
+    local side = offset - direction * along
+    side.z = 0
+    if along > 0 and along - 0.05 <= length and side:length() < 0.3 and math.abs(offset.z) < 3 then
+      return along - 0.05
+    end
+  end
+  return length
+end
 
 local vehicleMethods = {}
 local vehicleMeta = { __index = vehicleMethods }
@@ -190,9 +227,12 @@ be = {
   getObjectByID = function(_, id) return mock.vehicles[id] end,
   -- kolizja zapamietuje polozenie z chwili przeladowania, tak jak w grze
   reloadCollision = function()
+    if mock.stuckCollision then return end
     mock.collisionReloads = mock.collisionReloads + 1
     mock.collisionPositions = {}
-    for _, object in pairs(mock.objects) do mock.collisionPositions[object] = object.position end
+    for _, object in pairs(mock.objects) do
+      if object.fields.collisionType ~= "None" then mock.collisionPositions[object] = object.position end
+    end
     for _, item in ipairs(mock.forestItems) do mock.collisionPositions[item] = item.position end
   end
 }

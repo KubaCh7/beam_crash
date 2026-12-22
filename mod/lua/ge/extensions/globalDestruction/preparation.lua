@@ -4,15 +4,18 @@ local M = {}
 M.dependencies = {
   "globalDestruction_config", "globalDestruction_engine", "globalDestruction_scanner",
   "globalDestruction_shapes", "globalDestruction_worldObjects", "globalDestruction_bodies",
-  "globalDestruction_planner"
+  "globalDestruction_planner", "globalDestruction_collisionCheck"
 }
 
-local framesAfterReload = 3
+-- silnik przebudowuje kolizje w tle, wiec czeka na wynik
+local minFramesAfterReload = 3
+local maxFramesAfterReload = 180
 
 local routine = nil
 local progressText = ""
 -- true, gdy kolizja mapy nie zawiera obiektow moda
 local collisionRemoved = false
+local collisionText = nil
 
 local function resolveRecord(record)
   local info = globalDestruction_scanner.getShapeInfo(record.shape)
@@ -20,6 +23,7 @@ local function resolveRecord(record)
   info.size = globalDestruction_shapes.describeSize(record.bounds)
   if not category then
     record.state = "skipped"
+    record.reason = "unknown size " .. info.size
     return
   end
   info.resolvedName = category.name
@@ -35,6 +39,7 @@ local function measureRecords(records)
       resolveRecord(record)
     else
       record.state = "skipped"
+      record.reason = "model cannot be measured"
     end
     if isNewShape then
       measuredShapes = measuredShapes + 1
@@ -83,6 +88,7 @@ local function dropUnsuitable(records)
       end
       if not suitableByKey[key] then
         record.state = "skipped"
+        record.reason = "no suitable body"
         droppedCount = droppedCount + 1
       end
     end
@@ -92,26 +98,53 @@ local function dropUnsuitable(records)
   end
 end
 
--- kolizja zostaje tam, gdzie obiekt stal podczas przeladowania, wiec zostaje pod ziemia
+-- stawia kopie bez kolizji i chowa oryginal pod ziemia
+local function replaceWithCopies(records)
+  for index, record in ipairs(records) do
+    if not globalDestruction_worldObjects.replaceWithCopy(record) then
+      record.state = "skipped"
+    end
+    if index % globalDestruction_config.copiesPerFrame == 0 then
+      progressText = string.format("Preparing objects: %d%%", index / #records * 100)
+      coroutine.yield()
+    end
+  end
+end
+
+-- czeka, az promien przestanie trafiac w schowane obiekty
+local function waitForCollision()
+  local solidCount = 0
+  for frame = 1, maxFramesAfterReload do
+    coroutine.yield()
+    if frame >= minFramesAfterReload then
+      solidCount = globalDestruction_collisionCheck.countSolid()
+      if solidCount == 0 then
+        break
+      end
+    end
+  end
+  return solidCount
+end
+
+-- kolizja oryginalu schodzi pod ziemie razem z nim, a kopia nigdy jej nie ma
 local function removeCollision(records)
+  globalDestruction_collisionCheck.remember(records)
+  replaceWithCopies(records)
   progressText = "Reloading collision"
   coroutine.yield()
   collisionRemoved = true
-  for _, record in ipairs(records) do
-    if not globalDestruction_worldObjects.hideOriginal(record) then
-      record.state = "skipped"
-    end
-  end
   local success, milliseconds = globalDestruction_engine.reloadCollision()
   if success then
     globalDestruction_engine.report("I", string.format("collision reloaded once: %.0f ms", milliseconds))
   end
-  for _ = 1, framesAfterReload do
-    coroutine.yield()
+  local solidCount = waitForCollision()
+  local level = solidCount == 0 and "I" or "W"
+  local sampleCount = globalDestruction_collisionCheck.getSampleCount()
+  collisionText = string.format("%d of %d still solid", solidCount, sampleCount)
+  if sampleCount == 0 then
+    collisionText = "not measured"
   end
-  for _, record in ipairs(records) do
-    globalDestruction_worldObjects.restoreOriginal(record)
-  end
+  globalDestruction_engine.report(level, "collision check: " .. collisionText)
 end
 
 local function runFull(modeName, center)
@@ -166,6 +199,8 @@ end
 local function cancel()
   routine = nil
   collisionRemoved = false
+  collisionText = nil
+  globalDestruction_collisionCheck.clear()
 end
 
 M.start = start
@@ -173,6 +208,7 @@ M.startModeChange = startModeChange
 M.update = update
 M.cancel = cancel
 M.isCollisionRemoved = function() return collisionRemoved end
+M.getCollisionText = function() return collisionText end
 M.getProgressText = function() return progressText end
 
 return M

@@ -181,12 +181,8 @@ local function isKnocked(record, frame)
   return moved or tilted
 end
 
--- dopiero uderzony obiekt znika i ustepuje ruchomej kopii
+-- od teraz kopia chodzi za cialem
 local function knockRecord(record)
-  globalDestruction_worldObjects.showVisual(record)
-  if not globalDestruction_worldObjects.hideOriginal(record) then
-    error("original cannot be hidden: " .. record.shape)
-  end
   record.state = "knocked"
   record.knockedTime = time
 end
@@ -275,6 +271,21 @@ local function forgetAll()
   globalDestruction_bodies.forgetAll()
 end
 
+-- oddaje wszystkie ciala bez ruszania kopii, wraki zostaja tam, gdzie leza
+local function releaseBodies()
+  for index = #activeRecords, 1, -1 do
+    local record = activeRecords[index]
+    if record.state == "knocked" then
+      record.lastPosition = record.lastPosition or record.center
+      settleRecord(record)
+    else
+      returnToStatic(record)
+    end
+  end
+  waitingRecords = {}
+  globalDestruction_bodies.deleteAll()
+end
+
 -- stawia wszystkie obiekty na miejsce i usuwa ciala
 local function restoreAll()
   local failedCount = 0
@@ -295,6 +306,7 @@ end
 
 M.updateObjects = updateObjects
 M.updateSearch = updateSearch
+M.releaseBodies = releaseBodies
 M.restoreAll = restoreAll
 M.forgetAll = forgetAll
 M.getActiveCount = function() return #activeRecords end

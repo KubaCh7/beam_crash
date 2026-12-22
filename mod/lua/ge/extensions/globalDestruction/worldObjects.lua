@@ -156,6 +156,16 @@ local function showVisual(record)
   globalDestruction_engine.setObjectFrame(visual, record.meshFrame)
 end
 
+-- gdy cos sie nie uda, oryginal zostaje na miejscu z kolizja
+local function replaceWithCopy(record)
+  local success = globalDestruction_engine.try("create copy", showVisual, record)
+  if success and hideOriginal(record) then
+    return true
+  end
+  M.deleteVisual(record)
+  return false
+end
+
 local function moveVisual(record, frame)
   local visual = scenetree.findObjectById(record.visualId)
   if visual then
@@ -176,10 +186,9 @@ local function deleteVisual(record)
   record.visualId = nil
 end
 
-M.hideOriginal = hideOriginal
 M.restoreOriginal = restoreOriginal
 M.measureRecord = measureRecord
-M.showVisual = showVisual
+M.replaceWithCopy = replaceWithCopy
 M.moveVisual = moveVisual
 M.deleteVisual = deleteVisual
 

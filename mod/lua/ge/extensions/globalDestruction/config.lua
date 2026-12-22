@@ -1,7 +1,7 @@
 -- tabela slow kluczowych, tryby i limity moda
 local M = {}
 
-M.version = "0.1.1"
+M.version = "0.1.2"
 M.logTag = "[GlobalDestruction]"
 M.settingsFile = "settings/globalDestruction/settings.json"
 M.shapeReportFolder = "settings/globalDestruction/"
@@ -36,14 +36,16 @@ M.scanItemsPerFrame = 1500
 M.prepareItemsPerFrame = 150
 -- tyle nowych modeli mierzy w jednej klatce
 M.measuredShapesPerFrame = 4
+-- tyle obiektow w jednej klatce zamienia na kopie bez kolizji
+M.copiesPerFrame = 40
 
 -- nazwa pliku z takim slowem jest pomijana
 M.excludedKeywords = {
   "tree", "bush", "grass", "plant", "flower", "shrub", "hedge", "fern", "leaves",
   "pine", "birch", "maple", "spruce", "aspen", "cedar", "willow", "palm", "trunk", "stump",
   "rock", "boulder", "cliff", "building", "house", "bridge", "tunnel", "skylight",
-  "fishing", "polesaw", "cable", "decal", "design", "signature", "poster", "gantry",
-  "railway", "railroad", "train", "handrail", "power_line", "powerline"
+  "fishing", "polesaw", "decal", "design", "signature", "poster", "gantry",
+  "railway", "railroad", "train", "handrail"
 }
 
 -- te slowa blokuja tylko rozpoznawanie po wymiarach
@@ -51,7 +53,7 @@ M.excludedWhenGuessing = {
   "wall", "roof", "window", "door", "stair", "floor", "ceiling", "sidewalk", "curb", "kerb",
   "ramp", "garage", "shed", "barn", "tower", "silo", "factory", "warehouse", "shop", "store",
   "station", "church", "pier", "dock", "track", "water", "crane", "bld", "pipe", "column",
-  "pillar", "interior", "trim", "vent", "chimney", "gutter", "balcony", "awning", "wire"
+  "pillar", "interior", "trim", "vent", "chimney", "gutter", "balcony", "awning", "wire", "cable"
 }
 
 -- pierwsza pasujaca kategoria wygrywa, kolejnosc ma znaczenie
@@ -103,7 +105,7 @@ M.categories = {
 
 -- wieksze ksztalty zostaja statyczne, wymiary w metrach
 M.limits = {
-  post = { minHeight = 0.5, maxHeight = 16, minWide = 0, maxWide = 14 },
+  post = { minHeight = 0.5, maxHeight = 22, minWide = 0, maxWide = 14 },
   rail = { minHeight = 0.4, maxHeight = 2.5, minWide = 0.8, maxWide = 20 },
   box = { minHeight = 0.4, maxHeight = 3, minWide = 0.25, maxWide = 3.5 }
 }
